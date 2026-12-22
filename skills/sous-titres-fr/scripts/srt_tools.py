@@ -92,6 +92,8 @@ def wrap2(text: str, width: int = 42) -> list[str]:
     if len(text) <= width:
         return [text]
     words, best = text.split(), None
+    if len(words) < 2:
+        return [text]
     for i in range(1, len(words)):
         a, b = " ".join(words[:i]), " ".join(words[i:])
         score = max(len(a), len(b)) - (3 if a.endswith((",", ".", "?", "!")) else 0)
