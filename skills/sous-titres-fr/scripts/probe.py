@@ -3,22 +3,36 @@
 
 Usage: probe.py <video> [<video> ...]
 Sortie: JSON (une entrée par vidéo) avec les pistes audio/sous-titres,
-les .srt externes déjà présents et une recommandation `strategy`:
-  - "done"          : un .fr.srt existe déjà à côté de la vidéo
+les sous-titres externes déjà présents et une recommandation `strategy`:
+  - "done"          : sous-titres FR déjà là (fichier à côté de la vidéo, ou piste
+                      FR image PGS/VobSub intégrée) -> ne rien faire
   - "extract_fr"    : piste FR texte intégrée -> extraire, pas de traduction
   - "extract_translate" : piste texte (EN de préférence) -> extraire puis traduire
-  - "external_translate": .srt externe (EN) à côté de la vidéo -> traduire
+  - "external_translate": sous-titre externe texte (EN) à côté de la vidéo -> traduire
   - "whisper"       : rien d'exploitable -> transcrire l'audio puis traduire
 """
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
 IMAGE_CODECS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
+SUB_EXTS = {".srt": "text", ".ass": "text", ".ssa": "text", ".vtt": "text",
+            ".sub": "image", ".idx": "image", ".sup": "image"}
 FR = {"fre", "fra", "fr"}
 EN = {"eng", "en"}
+FR_WORDS = FR | {"french", "francais", "français", "vf", "vff", "vfq"}
+EN_WORDS = EN | {"english", "anglais"}
+
+
+def words(text: str) -> set[str]:
+    return set(re.split(r"\W+", text.lower())) - {""}
+
+
+def lang_from_words(ws: set[str]) -> str:
+    return "fre" if ws & FR_WORDS else "eng" if ws & EN_WORDS else "und"
 
 
 def ffprobe(path: Path) -> dict:
@@ -46,6 +60,12 @@ def stream_info(s: dict, sub_index: int | None = None) -> dict:
         "forced": bool(disp.get("forced")) or "forced" in tl or "forcé" in tl,
         "sdh": bool(disp.get("hearing_impaired")) or "sdh" in tl or "cc" == tl.strip(),
     }
+    # Langue non renseignée : la déduire du titre (« Français », « English »…)
+    if info["language"] == "und":
+        guess = lang_from_words(words(title))
+        if guess != "und":
+            info["language"] = guess
+            info["language_from_title"] = True
     if sub_index is not None:
         info["sub_index"] = sub_index  # à utiliser avec -map 0:s:<sub_index>
         info["kind"] = ("text" if info["codec"] in TEXT_CODECS
@@ -60,12 +80,14 @@ def stream_info(s: dict, sub_index: int | None = None) -> dict:
 
 def external_subs(video: Path) -> list[dict]:
     res = []
-    for p in sorted(video.parent.glob(video.stem + "*.srt")):
-        suffix = p.name[len(video.stem):-len(".srt")].lower().strip(".")
-        parts = set(suffix.split(".")) if suffix else set()
-        lang = "fr" if parts & (FR | {"french", "francais"}) else \
-               "en" if parts & (EN | {"english"}) else "und"
-        res.append({"path": str(p), "language": lang,
+    for p in sorted(video.parent.iterdir()):
+        ext = p.suffix.lower()
+        rest = p.name[len(video.stem):]
+        if ext not in SUB_EXTS or not p.name.startswith(video.stem) or not rest.startswith("."):
+            continue
+        parts = words(rest[:-len(ext)])
+        lang = {"fre": "fr", "eng": "en"}.get(lang_from_words(parts), "und")
+        res.append({"path": str(p), "format": ext[1:], "kind": SUB_EXTS[ext], "language": lang,
                     "forced": "forced" in parts, "sdh": bool(parts & {"sdh", "cc", "hi"})})
     return res
 
@@ -79,17 +101,24 @@ def recommend(subs: list[dict], ext: list[dict], audio: list[dict]) -> dict:
     for e in ext:
         if e["language"] == "fr" and not e["forced"]:
             return {"strategy": "done", "source": e,
-                    "reason": "Un .srt français existe déjà à côté de la vidéo."}
+                    "reason": f"Un sous-titre français ({e['format']}) existe déjà à côté de la vidéo."}
     text = [s for s in subs if s["kind"] == "text"]
     fr = sorted([s for s in text if s["language"] in FR and not s["forced"]], key=rank)
     if fr:
         return {"strategy": "extract_fr", "source": fr[0],
                 "reason": "Piste française texte intégrée : extraction directe."}
+    fr_img = sorted([s for s in subs if s["kind"] == "image" and s["language"] in FR
+                     and not s["forced"]], key=rank)
+    if fr_img:
+        return {"strategy": "done", "source": fr_img[0],
+                "reason": "Piste française image (PGS/VobSub) intégrée : les lecteurs "
+                          "l'affichent déjà. Ne rien modifier."}
     en = sorted([s for s in text if s["language"] in EN and not s["forced"]], key=rank)
     if en:
         return {"strategy": "extract_translate", "source": en[0],
                 "reason": "Piste anglaise texte intégrée : extraire puis traduire (pas de Whisper)."}
-    ext_en = [e for e in ext if e["language"] in ("en", "und") and not e["forced"]]
+    ext_en = [e for e in ext if e["kind"] == "text" and e["language"] in ("en", "und")
+              and not e["forced"]]
     if ext_en:
         return {"strategy": "external_translate", "source": ext_en[0],
                 "reason": "Sous-titre externe trouvé : le traduire."}

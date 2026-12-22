@@ -17,12 +17,12 @@ See the [main README](../../README.md#installation) for manual installation.
 Ask something like "make French subtitles for this movie" or "subtitle all of season 1 in this folder". The agent:
 
 1. **Inspects the video** (`probe.py`) and picks the best source, in this order:
-   - a `.fr.srt` already sits next to the video → nothing to do;
-   - an embedded French track → extract it as is;
-   - an embedded English track or an external `.srt` → extract, then translate;
+   - French subtitles already exist, either as a file next to the video (`.fr.srt`, `.fr.ass`, `.fr.sub`…) or as an embedded image-based French track (PGS/VobSub) → nothing to do, the video is left untouched;
+   - an embedded French text track → extract it as is;
+   - an embedded English track or an external text subtitle (`.srt`, `.ass`, `.vtt`) → extract, then translate;
    - otherwise → transcribe with Whisper, then translate.
 
-   *Forced* tracks (which only cover a few lines) are skipped, unless they are actually complete and mislabeled. Image-based tracks (PGS/VobSub from Blu-rays and DVDs) are reported, since they can't be read without OCR.
+   *Forced* tracks (which only cover a few lines) are skipped, unless they are actually complete and mislabeled. Tracks with no language tag get one from their title ("Français", "VFF", "English"…). Image-based tracks in other languages are reported, since they can't be read without OCR.
 2. **Cleans** the subtitles: tags, hearing-impaired annotations (`[MUSIC]`, `(sighs)`, `JOHN:`), song lyrics.
 3. **Translates** in chunks of 100 subtitles, never exposing or changing timecodes, following French subtitling rules: 42 characters per line, 2 lines max, reading speed, typography (spaces before `? ! :`, « » quotes), dialogue dashes, consistent *tu*/*vous*.
 4. **Checks** the result: same number of subtitles and same timecodes as the source, overlong lines, reading speed compared with the original, untranslated lines.
@@ -63,6 +63,6 @@ python3 scripts/srt_tools.py check Movie.fr.srt --ref Movie.en.srt --all
 
 ## Limitations
 
-- Image-based subtitles (PGS, VobSub) are not converted to text: the skill falls back to Whisper.
+- Image-based subtitles (PGS, VobSub) are not converted to text: a French one is kept as is, and for other languages the skill falls back to Whisper.
 - Without an Apple GPU or CUDA, Whisper is slow on a full movie (roughly real time or slower).
 - A 45-minute episode is about 700 subtitles: translating it uses a significant number of tokens.

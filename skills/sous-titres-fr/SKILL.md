@@ -24,15 +24,16 @@ Le JSON liste les pistes audio et de sous-titres (langue, codec, forced, SDH), l
 
 | strategy | Action |
 |---|---|
-| `done` | Un `.fr.srt` existe déjà. Le signaler et s'arrêter, sauf si l'utilisateur veut le refaire. |
+| `done` | Des sous-titres français existent déjà : un fichier à côté de la vidéo (`.fr.srt`, `.fr.ass`, `.fr.sub`…) ou une piste FR image (PGS/VobSub) intégrée. Le signaler et s'arrêter sans rien modifier, sauf si l'utilisateur demande explicitement de refaire. |
 | `extract_fr` | Extraire la piste FR vers `.fr.srt`, lancer `check`, terminé. |
 | `extract_translate` | Extraire la piste (EN de préférence) puis aller à l'étape 3. |
-| `external_translate` | Utiliser le `.srt` externe comme source, puis aller à l'étape 3. |
+| `external_translate` | Utiliser le sous-titre externe comme source (un `.ass`/`.vtt` se convertit d'abord : `ffmpeg -i x.ass "$W/source.srt"`), puis aller à l'étape 3. |
 | `whisper` | Étape 2 (transcription), puis étape 3. |
 
 Deux points à connaître :
 - Une piste **forced** ne contient que les passages en langue étrangère (quelques dizaines de lignes). Elle ne sert jamais de source principale. probe l'écarte déjà, mais méfie-toi aussi d'une piste anglaise anormalement courte par rapport à la durée (moins de ~100 sous-titres pour un film de 1 h 30). À l'inverse, certaines releases marquent « forced » une piste complète : probe la réhabilite si elle a au moins la moitié des sous-titres de la plus longue piste (`forced_mislabeled: true`).
-- Les pistes **image** (`hdmv_pgs_subtitle`, `dvd_subtitle`) ne s'extraient pas en texte sans OCR. On passe à Whisper et on le dit à l'utilisateur.
+- Les pistes **image** (`hdmv_pgs_subtitle`, `dvd_subtitle`) ne s'extraient pas en texte sans OCR. Si l'une d'elles est une piste française complète, probe renvoie `done` : VLC, Plex, Jellyfin et Infuse l'affichent déjà, on laisse la vidéo telle quelle (ni OCR, ni remux, ni `.fr.srt`). Une piste image dans une autre langue ne sert pas de source : on passe à Whisper et on le dit à l'utilisateur.
+- Quand la langue d'une piste n'est pas renseignée (`und`), probe la déduit de son titre (« Français », « VFF », « English »…) et l'indique par `language_from_title: true`.
 
 Travailler dans un dossier temporaire par vidéo (par ex. `$TMPDIR/sous-titres-fr/<nom>/`), jamais à côté de la vidéo. Seul le `.fr.srt` final y est écrit.
 
@@ -113,8 +114,8 @@ ffmpeg -i Film.mkv -i Film.fr.srt -map 0 -map 1 -c copy \
 2. **Glossaire commun persistant** : `~/.local/share/sous-titres-fr/<Série.Année>/glossaire.md`. S'il existe déjà (épisodes traités lors d'une session précédente), le reprendre tel quel : c'est ce qui garde les mêmes noms et le même tu/vous quand l'épisode suivant sort une semaine plus tard. Sinon, le créer avant de traduire, à partir des noms récurrents de la VO (`grep -oE '\b[A-Z][a-z]{2,}\b' | sort | uniq -c | sort -rn`) et d'une recherche rapide sur la série (page Wikipédia : personnages, relations, résumés d'épisodes). Les relations entre personnages décident du tu/vous : il vaut mieux les connaître avant la première ligne.
 3. Traiter et contrôler chaque épisode comme un film. Des sous-agents peuvent prendre un épisode chacun, en parallèle. Leur donner : le chemin du glossaire, les règles, un résumé de l'épisode, et la consigne de **ne créer de fichiers (scripts d'aide compris) que dans leur dossier d'épisode**. Sinon, deux agents qui écrivent un `fix.py` au même endroit s'écrasent mutuellement. Chacun note ses ajouts dans `<épisode>/glossaire-ajouts.md` plutôt que d'éditer le glossaire partagé en même temps que les autres. Fusionner ces ajouts dans le glossaire persistant à la fin.
 4. Avant de livrer, relire un échantillon de chaque épisode (début, milieu, fin, VO en regard) et vérifier la cohérence des noms et surnoms entre épisodes. Un surnom mal compris dans un épisode (ex. un sobriquet pris pour un métier) se détecte en cherchant ses occurrences dans toutes les VO.
-5. Ignorer les `.fr.srt` déjà présents (strategy `done`), sauf demande contraire.
+5. Ignorer les épisodes déjà sous-titrés en français (strategy `done` : fichier FR à côté ou piste FR image intégrée), sauf demande contraire.
 
 ## Résumé final à l'utilisateur
 
-Pour chaque vidéo, indiquer : la source utilisée (piste intégrée n°x / srt externe / Whisper), le fichier produit, le nombre de sous-titres et les avertissements restants. Rester bref.
+Pour chaque vidéo, indiquer : la source utilisée (piste intégrée n°x / srt externe / Whisper), le fichier produit, le nombre de sous-titres et les avertissements restants. Pour une vidéo `done`, dire simplement pourquoi elle a été laissée telle quelle (fichier FR existant, ou piste FR image n°x). Rester bref.
